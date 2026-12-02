@@ -61,7 +61,7 @@
 | `FRONTEND_URL` | `https://jlpt.howlrs.net` |
 | `RUST_LOG` | `error` |
 | `PROJECT_ID` | `argon-depth-446413-t0` |
-| `QUESTION_DATASET` | `new_level_20260529_balanced10x`（スナップショット配信の版では参照しない。下記 2026-12-02 の節） |
+| `QUESTION_DATASET` | `new_level_20260529_balanced10x`（設定は残っているが、backend はもう参照しない。下記 2026-12-02 の節） |
 | `JWT_SECRET` | (設定済み、Secret Manager `backend-jwt-secret`) |
 | `SCHEDULER_SECRET` | (設定済み、Secret Manager `backend-scheduler-secret`) |
 | `DISCORD_WEBHOOK_URL` | (設定済み、Secret Manager `backend-discord-webhook-url`) |
@@ -166,8 +166,8 @@
 ## パフォーマンス
 
 > 下の表は 2026-03 時点の計測。その後 `/api/meta` は起動のたびに `questions` 全件を読むようになり、
-> 2026-12-02 の計測では読み取りが1日あたり約87万回、応答の p95 が8秒台だった。
-> スナップショット配信の版（下記 2026-12-02 の節）では問題取得系はデータベースを読まない。
+> 2026-12-02 の変更前の計測では読み取りが1日あたり約87万回、応答の p95 が8秒台だった。
+> 同日の変更（下記 2026-12-02 の節）以降、問題取得系はデータベースを読まない。
 
 | エンドポイント | 応答時間 | 備考 |
 |---------------|---------|------|
@@ -209,6 +209,10 @@ JLPT_GCLOUD_ACCOUNT=<アカウント> ./deploy.sh  # デプロイ先確認 → .
 出題内容を変えるときは、先に `jlpt-app-scripts/tools/publish_snapshot.sh` で
 `jlpt-app-backend/data/questions.json.gz` を更新してから backend をデプロイする。
 
+frontend は `./deploy.sh --preview` で、本番の配信先を変えずに preview タグの URL
+（`https://preview---<frontend のホスト名>`）にだけ出せる。本番へ切り替えるのは
+`gcloud run services update-traffic frontend --region=asia-northeast1 --project=<プロジェクトID> --to-latest`。
+
 ## 2026-04-19: 既存データ重複対策
 
 本番 Firestore `questions` コレクションの重複を以下の手順で掃除:
@@ -238,8 +242,9 @@ JLPT_GCLOUD_ACCOUNT=<アカウント> ./deploy.sh  # デプロイ先確認 → .
 
 ## 2026-12-02: 出題のスナップショット化と問題の絞り込み
 
-> **状態: 実装済み・未デプロイ（2026-12-02 時点）。** デプロイしたらこの注記を外し、上の各節の
-> 「スナップショット配信の版では」という但し書きを現状の記述に直す。
+> **状態: 2026-12-02 に本番へ反映済み。** backend は `backend-00068-x6n`、frontend は `frontend-00048-d4v`。
+> 切り戻し先（変更前のリビジョン）は `backend-00067-5wh` と `frontend-00047-77r`。
+> 画面デザインの刷新（`feat/pop-ui`）は preview タグの URL にだけ出してあり、本番の配信先は変えていない。
 
 ### 背景
 
@@ -270,8 +275,8 @@ JLPT_GCLOUD_ACCOUNT=<アカウント> ./deploy.sh  # デプロイ先確認 → .
 
 ### 切り戻し
 
-Cloud Run のリビジョンを前のものに戻す（backend・frontend それぞれ）。Firestore のデータは
-この変更で書き換えていないので、前のリビジョンは以前と同じ8,600問を配信する。
+Cloud Run のリビジョンを前のものに戻す（backend は `backend-00067-5wh`、frontend は `frontend-00047-77r`）。
+Firestore のデータはこの変更で書き換えていないので、前のリビジョンは以前と同じ8,600問を配信する。
 
 ### 残っていること
 
