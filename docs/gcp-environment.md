@@ -6,8 +6,12 @@
 |------|-----|
 | プロジェクトID | `argon-depth-446413-t0` |
 | アカウント | `sharebook.amazon@gmail.com` |
-| gcloud構成名 | `jlpt` |
 | リージョン | `asia-northeast1` (東京) |
+
+> **gcloud の構成 (configurations) に頼らない。** 以前は構成名 `jlpt` をこのプロジェクト用としていたが、
+> 2026-12-02 時点で `jlpt` という構成は別のアカウント・別のプロジェクトを指している。
+> 構成を切り替えるとデプロイ先を取り違えるので、`--project` と `--account` を各コマンドに明示する
+> （各 `deploy.sh` は `JLPT_GCLOUD_ACCOUNT` を必須とし、構成は切り替えない）。
 
 ## インフラ構成
 
@@ -26,6 +30,9 @@
                                     │
                                     └──→ [Firestore] (default)
                                           FIRESTORE_NATIVE / asia-northeast1
+
+[Cloud Scheduler] monitor-quality-weekly (毎週月曜 3:00)
+     └──→ backend /api/admin/monitor-quality?execute=true
 ```
 
 **API通信方式:** フロントエンドのNext.js rewritesにより `/api/*` リクエストをバックエンドにプロキシ。ブラウザから見ると全て `jlpt.howlrs.net` への同一オリジンリクエストとなり、Cookieがファーストパーティとして正常に動作する。
@@ -40,8 +47,10 @@
 | リージョン | `asia-northeast1` |
 | URL | `https://backend-652691189545.asia-northeast1.run.app` |
 | CPU | 1000m (1 vCPU) |
-| メモリ | 128Mi |
+| メモリ | 256Mi |
+| 同時実行数 (concurrency) | 1 |
 | 最大インスタンス | 2 |
+| タイムアウト | 60秒 |
 | スタートアップCPUブースト | 有効 |
 | イメージ | `asia-northeast1-docker.pkg.dev/argon-depth-446413-t0/cloud-run-source-deploy/backend` |
 
@@ -52,8 +61,10 @@
 | `FRONTEND_URL` | `https://jlpt.howlrs.net` |
 | `RUST_LOG` | `error` |
 | `PROJECT_ID` | `argon-depth-446413-t0` |
-| `QUESTION_DATASET` | `new_level_20260529_balanced10x` |
-| `JWT_SECRET` | (設定済み) |
+| `QUESTION_DATASET` | `new_level_20260529_balanced10x`（スナップショット配信の版では参照しない。下記 2026-12-02 の節） |
+| `JWT_SECRET` | (設定済み、Secret Manager `backend-jwt-secret`) |
+| `SCHEDULER_SECRET` | (設定済み、Secret Manager `backend-scheduler-secret`) |
+| `DISCORD_WEBHOOK_URL` | (設定済み、Secret Manager `backend-discord-webhook-url`) |
 | `ADMIN_EMAILS` | (設定済み) |
 
 ### Cloud Run - frontend
@@ -63,6 +74,9 @@
 | サービス名 | `frontend` |
 | リージョン | `asia-northeast1` |
 | 内容 | Next.js 16 (App Router) |
+| メモリ | 512Mi |
+| 同時実行数 (concurrency) | 80 |
+| 最大インスタンス | 20 |
 | ドメイン | `jlpt.howlrs.net` |
 | API プロキシ | Next.js rewrites で `/api/*` → backend URL |
 
@@ -103,6 +117,18 @@
 - `votes` - 問題評価データ
   - フィールド: id, vote, where_to, parent_id, child_id, created_at
 
+### Cloud Scheduler
+
+| ジョブ | スケジュール | 呼び出し先 |
+|-------|-------------|-----------|
+| `monitor-quality-weekly` | 毎週月曜 3:00 (`0 3 * * 1`) | backend `/api/admin/monitor-quality?execute=true` |
+
+### Artifact Registry
+
+| リポジトリ | 形式 | サイズ | 削除ルール |
+|-----------|------|-------|-----------|
+| `cloud-run-source-deploy` | Docker | 約15GB (2026-12-02) | **なし**（デプロイのたびにイメージが残り続ける） |
+
 ## セキュリティ構成
 
 ### 認証・認可
@@ -139,6 +165,10 @@
 
 ## パフォーマンス
 
+> 下の表は 2026-03 時点の計測。その後 `/api/meta` は起動のたびに `questions` 全件を読むようになり、
+> 2026-12-02 の計測では読み取りが1日あたり約87万回、応答の p95 が8秒台だった。
+> スナップショット配信の版（下記 2026-12-02 の節）では問題取得系はデータベースを読まない。
+
 | エンドポイント | 応答時間 | 備考 |
 |---------------|---------|------|
 | `/api/public/health` | ~0.31s | ネットワーク往復のみ |
@@ -165,18 +195,19 @@
 ### バックエンド (Cloud Run)
 
 ```bash
-gcloud config configurations activate jlpt
 cd jlpt-app-backend
-./deploy.sh  # cargo check → デプロイ → /api/meta + /api/questions スモークテスト
+JLPT_GCLOUD_ACCOUNT=<アカウント> ./deploy.sh  # デプロイ先確認 → cargo test → デプロイ → /api/meta の問題数確認
 ```
 
 ### フロントエンド (Cloud Run)
 
 ```bash
-gcloud config configurations activate jlpt
 cd jlpt-app-frontend
-./deploy.sh  # .env.local確認 → npm run build → バックエンド疎通 → デプロイ → ヘルスチェック
+JLPT_GCLOUD_ACCOUNT=<アカウント> ./deploy.sh  # デプロイ先確認 → .env.local確認 → npm run build → バックエンド疎通 → デプロイ → ヘルスチェック
 ```
+
+出題内容を変えるときは、先に `jlpt-app-scripts/tools/publish_snapshot.sh` で
+`jlpt-app-backend/data/questions.json.gz` を更新してから backend をデプロイする。
 
 ## 2026-04-19: 既存データ重複対策
 
@@ -204,3 +235,54 @@ cd jlpt-app-frontend
 4. **管理画面UI (重複監視)** — 継続監視用
 
 > **注意:** フロントエンドは `.env.local` に `NEXT_PUBLIC_API_URL` が必要。未設定の場合 `deploy.sh` がエラーで停止する。
+
+## 2026-12-02: 出題のスナップショット化と問題の絞り込み
+
+> **状態: 実装済み・未デプロイ（2026-12-02 時点）。** デプロイしたらこの注記を外し、上の各節の
+> 「スナップショット配信の版では」という但し書きを現状の記述に直す。
+
+### 背景
+
+- 読み取り: 直近14日で約1,220万回（1日あたり約87万回）。backend へのリクエストは同期間に約4,400件。
+  原因は `/api/meta` がインスタンス起動のたびに `questions` 全件（旧データ含め約2.3万件）を読むことと、
+  問題取得がリクエストのたびに該当レベル・カテゴリの全件を読むこと。
+- 出題データ: 配信中の8,600問のうち、後から追加した7,740問（`gemini-2.5-flash-lite` 生成）に
+  形式の崩れ・重複・誤答が集中していた。詳細は `jlpt-app-scripts/docs/quality-contracts.md` の
+  "2026-12-02 Review"。
+- カテゴリ一覧の重複: backend のテスト `test_renew_categories` が、実行のたびに本番の `categories`
+  コレクションへ全カテゴリを追記していた（`cargo test` を回した回数だけ行が増えた）。このテストは削除した。
+
+### 変更
+
+- **backend**: 配信する問題を `data/questions.json.gz` としてバイナリに組み込み、メモリから返す。
+  `/api/meta` のカテゴリ一覧と問題数もそこから組み立てる。`levels` / `categories` コレクションと
+  環境変数 `QUESTION_DATASET` は参照しなくなる。Firestore を読むのは、ユーザー・解答履歴・評価・報告と、
+  スナップショットにない問題IDを個別に引く場合（解答履歴からの再表示）だけ。
+- **出題データ**: スナップショットは2,472問（2,499設問）。内訳は、信頼できる生成元（`gemini-3.5-flash`）の
+  860問を全問レビューして30問を修正・38問を除外した822問、追加分（7,740問）のうち2つの採点モデルが
+  どちらも合格とした857問、新しく作成して同じ二重採点を通した793問。レベル別は N1 579／N2 605／
+  N3 442／N4 375／N5 471。選択肢の並びは配信データ作成時に入れ替え、正解の位置の偏りをなくした。
+- **backend（出題の選び方）**: レベル横断クイズは、カテゴリをランダムな順に1問ずつ巡回して選ぶ
+  （問題数の多いカテゴリに偏らない）。
+- **frontend**: 未ログイン時は解答履歴を送らない（`/api/answers` の401が続いていた）。問題数の表記を
+  API から取得。問題文の改行と下線を表示。メタ情報の再取得間隔を60秒から1時間に。
+- **デプロイスクリプト**: プロジェクトとアカウントを明示し、gcloud の構成を切り替えない。
+
+### 切り戻し
+
+Cloud Run のリビジョンを前のものに戻す（backend・frontend それぞれ）。Firestore のデータは
+この変更で書き換えていないので、前のリビジョンは以前と同じ8,600問を配信する。
+
+### 残っていること
+
+- Firestore の `categories` コレクションに重複行が残っている（新しい backend は読まない）。
+- 追加分の行に `quality_status = quarantine` を付けるなら `apply_new_level_curation`（dry-run 既定）。
+  付けない場合、管理画面の統計と週次の monitor-quality は従来どおり全行を対象にする。
+- Artifact Registry の削除ルール、backend の同時実行数 1 は未変更。
+- 追加で作成した行（`gemini-4-neon` 生成の807行）は手元の `output/new_level/questions`（git 管理外）と
+  スナップショットにしかない。Firestore には未投入で、管理画面の統計には出ない。
+- 採点待ちの行・未作成のカテゴリは `jlpt-app-scripts/docs/quality-contracts.md` の "2026-12-02 Review"。
+- 週次の `monitor-quality-weekly` は `execute=true` で動いており、Firestore の `questions` から
+  重複・形式不正と判定した行を**削除**する。スナップショット配信の版では配信内容に影響しないが、
+  Firestore 上の行は今後も毎週減りうる。止めるか dry-run にするかは未決。
+
