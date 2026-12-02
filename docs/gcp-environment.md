@@ -66,6 +66,9 @@
 | `SCHEDULER_SECRET` | (設定済み、Secret Manager `backend-scheduler-secret`) |
 | `DISCORD_WEBHOOK_URL` | (設定済み、Secret Manager `backend-discord-webhook-url`) |
 | `ADMIN_EMAILS` | (設定済み) |
+| `STRIPE_API_KEY` | 未設定（広告非表示の購入用。Secret Manager に置く。下記「広告と広告非表示」） |
+| `STRIPE_WEBHOOK_SECRET` | 未設定（同上） |
+| `STRIPE_PRICE_ID` | 未設定（同上） |
 
 ### Cloud Run - frontend
 
@@ -116,6 +119,10 @@
   - ドキュメントID: user_id
 - `votes` - 問題評価データ
   - フィールド: id, vote, where_to, parent_id, child_id, created_at
+- `entitlements` - 購入した権利（広告非表示の買い切り）
+  - ドキュメントID: user_id
+  - フィールド: user_id, ad_free, source, checkout_session_id, payment_intent_id, amount_total, currency, granted_at
+  - 返金などで取り消すときは `ad_free` を false にする
 
 ### Cloud Scheduler
 
@@ -294,4 +301,61 @@ Firestore のデータはこの変更で書き換えていないので、前の�
 - 週次の `monitor-quality-weekly` は `execute=true` で動いており、Firestore の `questions` から
   重複・形式不正と判定した行を**削除**する。スナップショット配信の版では配信内容に影響しないが、
   Firestore 上の行は今後も毎週減りうる。止めるか dry-run にするかは未決。
+
+## 広告と広告非表示（買い切り）
+
+> **状態: 実装済み・未デプロイ**（backend `feat/ad-free-purchase`、frontend `feat/ads-and-ad-free`）。
+> 環境変数がそろうまで何も表示されない（広告・`/ads.txt`・特商法ページ・購入ボタンなし、購入APIは受付停止）ので、
+> 設定より先にデプロイしても利用者から見える変化はない。
+> 特定商取引法に基づく表記・有料サービス利用規約は、全サービス共通のものをポートフォリオに置いてリンクする
+> （`https://product.howlrs.net/tokushoho`、`/terms`、`/policy`。howlrs/portal で管理）。
+
+### 仕組み
+
+- 広告: Google AdSense のレスポンシブ広告1種類。トップ・レベルページ・クイズの結果画面の、内容の下だけ。回答中の画面には出さない。
+- 購入: ログインした利用者が `/ad-free` から Stripe Checkout（買い切り）で購入 → Webhook と購入直後の確認 API が
+  `entitlements/{user_id}` に記録 → JWT の `ad_free` が true になり広告が消える。購入はアカウントにひもづくので、
+  同じアカウントでログインすれば別の端末でも消える。端末側にも記録し、24時間のログインが切れても広告は戻らない。
+- 詳細: backend `docs/api-spec.md`（購入API）、frontend `docs/README.md`（広告と広告非表示）。
+
+### 公開までの手順
+
+1. **AdSense**（2026-12-03 開設。howlrs.net の Google Workspace アカウント、サイト運営者ID `pub-6264621065760278`）:
+   サイトは `howlrs.net` で登録済み（審査待ち）。AdSense はサブドメインを別サイトとして扱わないので、承認されれば
+   `jlpt.howlrs.net` にも広告が出る。
+   - `ads.txt` は親ドメインで読まれる。`howlrs.net/ads.txt` は `product.howlrs.net/ads.txt` に転送されるので、
+     portal がそこで `google.com, pub-6264621065760278, DIRECT, f08c47fec0942fa0` を返す。JLPT 側の `/ads.txt` は不要
+     （同じサイト運営者IDなら、親ドメインの ads.txt でサブドメインも対象になる）。
+   - 審査用の `google-adsense-account` メタタグも portal（審査対象のサイト）に入れる。
+   - AdSense の画面で、支払い用のプロファイル作成（未完了）と、レスポンシブのディスプレイ広告ユニットの作成を行う。
+   - EEA・英国・スイスの利用者がいるので、「プライバシーとメッセージ」で同意メッセージ（Google 認定 CMP）を有効にする。
+2. **Stripe**（まずサンドボックスで）: 商品「広告非表示」と買い切り（one_time・JPY）の Price を作る。
+   制限付きキー（`rk_`、Checkout Sessions: 書き込み、Prices: 読み取り）を作る。
+   Webhook エンドポイント `https://backend-652691189545.asia-northeast1.run.app/api/billing/webhook` を
+   API バージョン `2026-11-18.endive`、イベント `checkout.session.completed` と `checkout.session.async_payment_succeeded` で作り、
+   署名シークレット（`whsec_`）を控える。
+3. **backend の設定**: キーと署名シークレットを Secret Manager（例: `backend-stripe-api-key`、`backend-stripe-webhook-secret`）に入れ、
+   `gcloud run services update backend --region=asia-northeast1 --project=argon-depth-446413-t0 --account=<アカウント>
+   --update-secrets=STRIPE_API_KEY=backend-stripe-api-key:latest,STRIPE_WEBHOOK_SECRET=backend-stripe-webhook-secret:latest
+   --update-env-vars=STRIPE_PRICE_ID=<price_...>`。実行サービスアカウントにシークレットの読み取り権限が要る。
+4. **frontend の `.env.local`**: `NEXT_PUBLIC_ADSENSE_CLIENT=ca-pub-6264621065760278` と `NEXT_PUBLIC_ADSENSE_SLOT`（1 で作る広告ユニットのID）。ビルド時に埋め込まれる。
+   販売者と連絡先（`support@howlrs.net`）はポートフォリオの特商法ページにあり、このアプリには設定しない。
+5. **手元での通し確認（サンドボックス）**: `stripe login` のうえ、backend を `FIRESTORE_EMULATOR_HOST` を付けて
+   Firestore エミュレータにつないで起動し（本番の `entitlements` に書かない）、`stripe listen --forward-to localhost:<port>/api/billing/webhook`
+   の `whsec_` を `STRIPE_WEBHOOK_SECRET` にする。テストカードで購入 → `/ad-free/success` → confirm → Webhook が同じ記録になること、
+   返金扱い（`ad_free=false`）にした購入が confirm で戻らないことを確かめる。
+   レート制限（tower_governor）は利用者の IP を `X-Forwarded-For` から取る。本番では Google のフロントエンドが付けるが、
+   手元にはないので、frontend の前に `X-Forwarded-For` を付ける小さなプロキシを置く（curl なら `-H 'X-Forwarded-For: 127.0.0.1'`）。
+   付けないと signup・signin・購入APIが 500（Unable To Extract Key!）になる。エミュレータには Java 21 以上が要る。
+   2026-12-03 に Stripe のサンドボックスでこの確認をすべて通した。
+6. **デプロイ**: backend → frontend を `./deploy.sh --preview` で preview に出し、サンドボックスのキーで購入〜広告が消えるまでを
+   確認する（テスト購入の記録は本番 Firestore の `entitlements` に残るので、確認後に消す）。問題なければ backend の
+   Stripe 設定を本番のキー・Price・Webhook に差し替え、frontend の配信を切り替える。
+7. 利用規約・プライバシーポリシーの広告・購入に関する条項と最終更新日（2026年12月2日）は、`NEXT_PUBLIC_ADSENSE_*` を入れた
+   ビルドでだけ表示される（入れていないビルドは以前の文面のまま）。公開日に合わせて日付を直す。
+
+### 切り戻し
+
+- 広告だけ止める: frontend の `.env.local` から `NEXT_PUBLIC_ADSENSE_*` を外して再デプロイ（購入ボタンも消える）。
+- 購入だけ止める: backend の `STRIPE_*` のどれかを外す（`/api/billing/*` が受付停止になる。購入済みの人の広告非表示は続く）。
 
