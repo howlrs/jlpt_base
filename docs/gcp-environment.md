@@ -240,9 +240,30 @@ frontend は `./deploy.sh --preview` で、本番の配信先を変えずに pre
 
 > **注意:** フロントエンドは `.env.local` に `NEXT_PUBLIC_API_URL` が必要。未設定の場合 `deploy.sh` がエラーで停止する。
 
+## 2026-12-12: ランタイムと依存の更新
+
+> **状態: 2026-12-12 に本番へ反映済み。** backend は `backend-00070-buz`、frontend は `frontend-00051-pez`。
+> 切り戻し先は `backend-00068-x6n` と `frontend-00049-zuz`。トークンとパスワードハッシュは新旧の版で
+> 相互に使えるので、戻してもログイン中の利用者に影響しない（エミュレータで確認）。
+
+- **frontend**: Node 20（2026-04-30 にサポート終了。同梱の Brotli 1.1.0 が CVE-2026-111497 に該当）から
+  Node 26 LTS へ。Next.js 16.5.1、React 19.3.1。TypeScript 7 と ESLint 10 は `eslint-config-next` が
+  未対応のため見送り。
+- **backend**: Rust 1.85 から 1.100.1 へ、クレートは全て最新版へ。`cargo audit` の脆弱性は 27件から 0件。
+- backend のどこからも使われていなかった `google-generative-ai-rs` を外した。
+
+### 次に更新するときの注意
+
+- **Firestore エミュレータだけでは足りない。** エミュレータは平文接続なので、TLS の問題は出ない。今回も
+  エミュレータでは全て通り、Cloud Run で起動に失敗した（rustls の暗号実装が選べずに停止）。本番の配信先を
+  変えずに置いて確かめる: `gcloud run deploy backend --source . --no-traffic --tag preview …`
+- 週次の `monitor-quality-weekly` は Firestore の行を削除する。クレートを上げたら、同じデータで新旧の
+  判定が一致することを確かめる。
+- エミュレータの起動には Java 25 以上が要る（2026-12 時点）。
+
 ## 2026-12-02: 出題のスナップショット化と問題の絞り込み
 
-> **状態: 2026-12-02 に本番へ反映済み**（その後 2026-12-12 にランタイムを更新。下の節）。 backend は `backend-00068-x6n`、frontend は `frontend-00049-zuz`
+> **状態: 2026-12-02 に本番へ反映済み**（その後 2026-12-12 にランタイムを更新。上の節）。 backend は `backend-00068-x6n`、frontend は `frontend-00049-zuz`
 > （画面デザインの刷新を含む。preview タグの URL で確認してから本番に切り替えた）。
 > 切り戻し先: 刷新前の画面は `frontend-00048-d4v`、一連の変更の前は `backend-00067-5wh` と `frontend-00047-77r`。
 
@@ -294,24 +315,3 @@ Firestore のデータはこの変更で書き換えていないので、前の�
 - 週次の `monitor-quality-weekly` は `execute=true` で動いており、Firestore の `questions` から
   重複・形式不正と判定した行を**削除**する。スナップショット配信の版では配信内容に影響しないが、
   Firestore 上の行は今後も毎週減りうる。止めるか dry-run にするかは未決。
-
-## 2026-12-12: ランタイムと依存の更新
-
-> **状態: 2026-12-12 に本番へ反映済み。** backend は `backend-00070-buz`、frontend は `frontend-00051-pez`。
-> 切り戻し先は `backend-00068-x6n` と `frontend-00049-zuz`。トークンとパスワードハッシュは新旧の版で
-> 相互に使えるので、戻してもログイン中の利用者に影響しない（エミュレータで確認）。
-
-- **frontend**: Node 20（2026-04-30 にサポート終了。同梱の Brotli 1.1.0 が CVE-2026-111497 に該当）から
-  Node 26 LTS へ。Next.js 16.5.1、React 19.3.1。TypeScript 7 と ESLint 10 は `eslint-config-next` が
-  未対応のため見送り。
-- **backend**: Rust 1.85 から 1.100.1 へ、クレートは全て最新版へ。`cargo audit` の脆弱性は 27件から 0件。
-- backend のどこからも使われていなかった `google-generative-ai-rs` を外した。
-
-### 次に更新するときの注意
-
-- **Firestore エミュレータだけでは足りない。** エミュレータは平文接続なので、TLS の問題は出ない。今回も
-  エミュレータでは全て通り、Cloud Run で起動に失敗した（rustls の暗号実装が選べずに停止）。本番の配信先を
-  変えずに置いて確かめる: `gcloud run deploy backend --source . --no-traffic --tag preview …`
-- 週次の `monitor-quality-weekly` は Firestore の行を削除する。クレートを上げたら、同じデータで新旧の
-  判定が一致することを確かめる。
-- エミュレータの起動には Java 25 以上が要る（2026-12 時点）。
