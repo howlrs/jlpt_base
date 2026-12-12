@@ -121,7 +121,7 @@
 
 | ジョブ | スケジュール | 呼び出し先 |
 |-------|-------------|-----------|
-| `monitor-quality-weekly` | 毎週月曜 3:00 (`0 3 * * 1`) | backend `/api/admin/monitor-quality?execute=true` |
+| `monitor-quality-weekly` | 毎週月曜 3:00 (`0 3 * * 1`) | backend `/api/admin/monitor-quality?execute=true`（401で失敗中。下の 2026-12-12 の節） |
 
 ### Artifact Registry
 
@@ -239,6 +239,28 @@ frontend は `./deploy.sh --preview` で、本番の配信先を変えずに pre
 4. **管理画面UI (重複監視)** — 継続監視用
 
 > **注意:** フロントエンドは `.env.local` に `NEXT_PUBLIC_API_URL` が必要。未設定の場合 `deploy.sh` がエラーで停止する。
+
+## 2026-12-12: 管理画面の高速化と、バッドの付いた問題の修正
+
+> **状態: 2026-12-12 に本番へ反映済み。** backend は `backend-00073-dis`、frontend は `frontend-00057-xuf`。
+> 切り戻し先は `backend-00070-buz` と `frontend-00053-rec`（2つとも戻す。問題数も2,472問に戻る）。
+
+- **管理画面**: 統計とカバレッジが、開くたびに Firestore の `questions` 全23,265件を読んでいた
+  （1回7〜8秒。画面側の作りで毎回2回ずつ）。出題中のスナップショットから数える形に変え、本番で0.3秒前後になった。
+  「総問題数」とカバレッジは、保存している全件ではなく出題中の問題の数を表す。
+- **出題データ**: 利用者がバッドを付けた問題のうち、出題から外れていた59問を書き直して戻した。
+  2,472問から2,531問になった。経緯は `jlpt-app-scripts/docs/quality-contracts.md`。
+
+### 出題データを変えるときの手順
+
+backend を本番に切り替えたあとで、frontend も必ずビルドし直してデプロイする。トップとレベルページの問題数は
+ビルド時の値がイメージに入り、1時間ごとの更新もインスタンスごとなので、アクセスが少ないと古い数字が出続ける。
+
+### 週次の監視ジョブは失敗している
+
+`monitor-quality-weekly` は、確認できた範囲（2026-11-15 以降）の全ての実行が401で、何も削除していない。
+ジョブが送る `X-Scheduler-Secret` が、backend の `SCHEDULER_SECRET` と一致していない。直すと Firestore の行の
+削除が再開するので、`execute=true` のままでよいかを決めてから直す。
 
 ## 2026-12-12: ランタイムと依存の更新
 
