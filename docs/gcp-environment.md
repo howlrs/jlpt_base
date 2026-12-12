@@ -243,6 +243,7 @@ frontend は `./deploy.sh --preview` で、本番の配信先を変えずに pre
 ## 2026-12-12: ランタイムと依存の更新
 
 > **状態: 2026-12-12 に本番へ反映済み。** backend は `backend-00070-buz`、frontend は `frontend-00051-pez`。
+> 同日、管理画面とヘッダの表示の不具合を直し、frontend は `frontend-00053-rec` になった（この修正だけを戻すなら `frontend-00051-pez`）。
 > 切り戻し先は `backend-00068-x6n` と `frontend-00049-zuz`。トークンとパスワードハッシュは新旧の版で
 > 相互に使えるので、戻してもログイン中の利用者に影響しない（エミュレータで確認）。
 
